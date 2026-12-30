@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f3d2a">
+  <title>Torneo de fin de año</title>
+  <script>
+    // Antes de pintar, para que no parpadee: lo elegido o, si no, lo que use el celular.
+    (() => {
+      let theme = null;
+      try { theme = localStorage.getItem('theme'); } catch { /* modo privado */ }
+      theme ??= matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Torneo de fin de año</h1>
+    <button id="theme" type="button" aria-label="Modo oscuro">
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    </button>
+    <button id="editor" type="button">Editar</button>
+  </header>
+  <p id="offline" role="status" hidden>Sin conexión. Reconectando…</p>
+  <main id="main"><p class="empty">Cargando el torneo…</p></main>
+  <nav aria-label="Secciones">
+    <button type="button" data-tab="tabla">Tabla</button>
+    <button type="button" data-tab="partidos">Partidos</button>
+    <button type="button" data-tab="goles">Goleadores</button>
+    <button type="button" data-tab="equipos">Equipos</button>
+    <button type="button" data-tab="estadisticas">Estadísticas</button>
+  </nav>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="alert" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

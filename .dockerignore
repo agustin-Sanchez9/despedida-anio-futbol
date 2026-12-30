@@ -1,0 +1,9 @@
+.git
+.claude
+node_modules
+data
+.env
+test
+*.md
+public/logros/*.png
+scripts

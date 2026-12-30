@@ -1,0 +1,17 @@
+services:
+  torneo:
+    build: .
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    environment:
+      EDITOR_PIN: ${EDITOR_PIN:-1234}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # Vacía: guarda en el volumen. Con una cadena de Postgres, usa esa base.
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATA_DIR: /data
+    volumes:
+      - datos:/data
+    restart: unless-stopped
+
+volumes:
+  datos:
