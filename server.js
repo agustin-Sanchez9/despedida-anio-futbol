@@ -27,8 +27,16 @@ const FAILS = 30;
 const WINDOW = 10 * 60_000;
 let failures = [];
 
-const store = await openStore(DATABASE_URL, DATA_DIR);
-let state = (await store.load()) ?? initialState();
+let store;
+let state;
+try {
+  store = await openStore(DATABASE_URL, DATA_DIR);
+  state = (await store.load()) ?? initialState();
+} catch (err) {
+  console.error(`No se pudo abrir la base de datos: ${err.message}`);
+  process.exit(1);
+}
+console.log(DATABASE_URL ? 'Guardando en la base de datos.' : 'Guardando en un archivo.');
 let queue = Promise.resolve();
 const clients = new Set();
 
