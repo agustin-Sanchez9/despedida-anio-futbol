@@ -227,7 +227,7 @@ const STATS = [
   { key: 'rivalry', icon: 'paternidad', title: 'Mayor paternidad', unit: ['partido de ventaja', 'partidos de ventaja'],
     who: (p) => winner(p.team, teamName(p.team), `contra ${teamName(p.rival)}<br>${p.wins} G, ${p.draws} E, ${p.losses} P`),
     joke: (n, tie) => (tie ? 'Hay más de un hijo reconocido en este torneo.' : n === 1 ? 'Por ahora es apenas un tío que da consejos.' : 'Esto ya no es un clásico, es cuota alimentaria.') },
-  { key: 'draws', icon: 'rey-empate', title: 'Rey del empate', who: teamWinner, unit: ['empate', 'empates'],
+  { key: 'draws', icon: 'sixseven', title: 'Rey del empate', who: teamWinner, unit: ['empate', 'empates'],
     joke: (n, tie) => (tie ? 'Empataron hasta en esto. No podía ser de otra manera.' : n === 1 ? 'Con un solo empate ya es rey. Monarquía barata.' : 'Ni frío ni calor. Cero grados.') },
   { key: 'mostGoals', icon: 'espectaculo', title: 'Espectáculo', unit: ['gol en un partido', 'goles en un partido'],
     who: (m) => matchResult(m),
@@ -399,8 +399,7 @@ function goalDialog(match, team) {
   openMatch = null;
   const option = (player, label) => `<button class="btn" type="button" data-do="score" data-match="${match}" data-team="${team}" data-player="${player}">${label}</button>`;
   show(`<div class="stack"><h2>${dot(team)}Gol de ${teamName(team)}</h2>
-    <div class="pick">${state.teams[team].players.map((_, i) => option(i, esc(playerName(state, team, i)))).join('')}
-    ${option('own', 'Gol en contra del rival')}${option('none', 'No sé quién lo hizo')}</div>
+    <div class="pick">${state.teams[team].players.map((_, i) => option(i, esc(playerName(state, team, i)))).join('')}</div>
     <button class="btn" type="button" data-do="close">Cancelar</button></div>`);
 }
 
@@ -410,6 +409,7 @@ function matchDialog(id) {
   openMatch = id;
   const { goals, done } = record(state, id);
   const s = score(state, m);
+  // 'own' y 'none' ya no se pueden cargar, pero puede haber goles viejos así.
   const who = (g) => (g.player === 'own' ? 'En contra' : g.player === 'none' ? 'Sin identificar' : esc(playerName(state, g.team, g.player)));
   const html = `<div class="stack"><h2>Partido ${id + 1}</h2>
     <div class="board"><div class="sides">${m.teams.map((t, i) => `<div class="side" ${colors(t)}><b>${teamName(t)}</b><output>${s[i]}</output>
@@ -429,8 +429,7 @@ const clicks = {
   sound() { sound = !soundOn(); saved.set('sound', sound ? '1' : '0'); render(); if (sound) navigator.vibrate?.(80); },
   goal: (d) => goalDialog(Number(d.match), Number(d.team)),
   async score(d) {
-    const player = /^\d$/.test(d.player) ? Number(d.player) : d.player;
-    if (await act({ type: 'addGoal', match: Number(d.match), team: Number(d.team), player })) dialog.close();
+    if (await act({ type: 'addGoal', match: Number(d.match), team: Number(d.team), player: Number(d.player) })) dialog.close();
   },
   undo: (d) => act({ type: 'removeGoal', match: Number(d.match), goal: d.goal }),
   match: (d) => matchDialog(Number(d.match)),

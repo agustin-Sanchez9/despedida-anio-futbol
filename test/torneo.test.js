@@ -7,7 +7,7 @@ const run = (s, ...actions) => actions.reduce((acc, a) => apply(acc, a, a.now ??
 const play = (s, match, ga, gb) => {
   const [a, b] = schedule(s.config)[match].teams;
   for (let i = 0; i < ga; i++) s = run(s, { type: 'addGoal', match, team: a, player: 0 });
-  for (let i = 0; i < gb; i++) s = run(s, { type: 'addGoal', match, team: b, player: 'none' });
+  for (let i = 0; i < gb; i++) s = run(s, { type: 'addGoal', match, team: b, player: 1 });
   return run(s, { type: 'finish', match });
 };
 
@@ -77,6 +77,9 @@ test('rechaza datos inválidos', () => {
   for (const a of [
     null, { type: 'toString' }, { type: 'finish', match: 12 },
     { type: 'addGoal', match: 0, team: 2, player: 0 },
+    { type: 'addGoal', match: 0, team: 0, player: 'own' },
+    { type: 'addGoal', match: 0, team: 0, player: 'none' },
+    { type: 'addGoal', match: 0, team: 0, player: 7 },
     { type: 'setConfig', totalMinutes: 60, matchMinutes: 7 },
     { type: 'setConfig', totalMinutes: 20, matchMinutes: 10 },
     { type: 'setTeam', team: 0, name: 'x', color: 'red;}', players: Array(7).fill('') },
@@ -93,9 +96,9 @@ test('estadísticas vacías al empezar', () => {
 test('estadísticas con partidos jugados', () => {
   let s = play(initialState(), 0, 4, 1); // 1 le gana a 2
   s = play(s, 8, 1, 0); // 1 le gana a 2 otra vez
-  s = run(s, { type: 'addGoal', match: 1, team: 2, player: 'own' }); // lo hizo el equipo 4
+  s = run(s, { type: 'addGoal', match: 1, team: 2, player: 2 });
   s = play(s, 1, 2, 3); // 3-4 termina 3 a 3
-  s = run(s, { type: 'addGoal', match: 2, team: 2, player: 'own' }); // sin finalizar: no cuenta
+  s = run(s, { type: 'addGoal', match: 2, team: 2, player: 3 }); // sin finalizar: no cuenta
   const r = stats(s);
   assert.deepEqual([r.played, r.total], [3, 12]);
   assert.deepEqual(r.scorer.items, [{ team: 0, player: 0, goals: 5 }]);
