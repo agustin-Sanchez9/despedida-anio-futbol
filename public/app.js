@@ -1,6 +1,9 @@
 import {
   MATCH_OPTIONS, plan, playerName, record, schedule, score, scorers, standings, stats, timeLeft,
 } from './logic.js';
+import { openCeremony } from './ceremonia.js';
+import { medalImage, share, summaryImage } from './imagen.js';
+import { overlay } from './pendientes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const main = $('#main');
@@ -13,11 +16,13 @@ const saved = {
   set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* sin guardar */ } },
 };
 
-let state = null;
+let base = null; // lo último que mandó el servidor
+let state = null; // lo mismo, más los goles que todavía no se enviaron
 let offset = 0; // diferencia entre el reloj del servidor y el de este celular
 let token = saved.get('token');
 let tab = ['tabla', 'partidos', 'goles', 'equipos', 'estadisticas'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'tabla';
 let sound = saved.get('sound') === null ? null : saved.get('sound') === '1';
+let unlocked = false; // logros a la vista antes del final; se vuelven a bloquear al recargar
 let openMatch = null; // partido abierto en la ventana
 let dialogHtml = '';
 
@@ -41,7 +46,10 @@ const teamName = (t) => esc(state.teams[t].name);
 /* ---------- Comunicación ---------- */
 
 function receive({ state: next, now: serverNow }) {
-  state = next;
+  base = next;
+  state = overlay(base, queue);
+  // Si el torneo sigue, las medallas vuelven a ser sorpresa.
+  if (!stats(state).champion.items.length) saved.set('ceremonia', null);
   offset = serverNow - Date.now();
   render();
 }
@@ -51,11 +59,12 @@ async function post(url, body) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout?.(12_000), // con poca señal, no esperar para siempre
   }).catch(() => { throw new Error('No hay conexión. Probá de nuevo.'); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && url === '/api/action') setToken(null);
-    throw new Error(data.error ?? 'Algo falló. Probá de nuevo.');
+    throw Object.assign(new Error(data.error ?? 'Algo falló. Probá de nuevo.'), { status: res.status });
   }
   return data;
 }
@@ -65,6 +74,8 @@ async function act(action) {
   if (busy) return false;
   busy = true;
   try {
+    await flush(); // los goles pendientes van antes que cualquier otro cambio
+    if (queue.length) throw new Error('No hay conexión. Los goles quedan guardados, pero esto necesita señal.');
     receive(await post('/api/action', action));
     return true;
   } catch (err) {
@@ -75,11 +86,66 @@ async function act(action) {
   }
 }
 
+/* Goles pendientes: se ven al instante, quedan en este celular y se envían en orden. */
+
+let queue = [];
+try { queue = JSON.parse(saved.get('pendientes')) ?? []; } catch { /* dato roto */ }
+let online = true;
+let stuck = false; // el último envío falló
+
+function setQueue(next) {
+  queue = next;
+  saved.set('pendientes', queue.length ? JSON.stringify(queue) : null);
+}
+
+function enqueue(action) {
+  setQueue([...queue, action]);
+  state = overlay(base, queue);
+  render();
+  flush();
+}
+
+let flushing = null;
+const flush = () => (flushing ??= sendQueue().finally(() => { flushing = null; showStatus(); }));
+
+async function sendQueue() {
+  while (queue.length && token) {
+    const [first] = queue;
+    try {
+      const data = await post('/api/action', first);
+      setQueue(queue.slice(1));
+      stuck = false;
+      receive(data);
+    } catch (err) {
+      if (err.status !== 400) { // sin señal, servidor dormido o PIN vencido: se reintenta después
+        stuck = true;
+        return;
+      }
+      setQueue(queue.slice(1));
+      state = overlay(base, queue);
+      render();
+      toast(`No se pudo cargar un gol: ${err.message}`);
+    }
+  }
+}
+setInterval(() => { if (queue.length) flush(); }, 5000);
+addEventListener('online', () => flush());
+
+function showStatus() {
+  const waiting = `${plural(queue.length, 'cambio de goles', 'cambios de goles')} sin enviar`;
+  const text = queue.length && !token ? `Hay ${waiting}. Tocá Editar e ingresá el PIN.`
+    : queue.length && (stuck || !online) ? `Sin conexión. Hay ${waiting}: se mandan solos cuando vuelva.`
+      : online ? '' : 'Sin conexión. Reconectando…';
+  if ($('#offline').textContent !== text) $('#offline').textContent = text;
+  $('#offline').hidden = !text;
+}
+
 function connect() {
   const events = new EventSource('/api/events');
-  events.onmessage = (e) => { $('#offline').hidden = true; receive(JSON.parse(e.data)); };
+  events.onmessage = (e) => { online = true; receive(JSON.parse(e.data)); if (queue.length) flush(); };
   events.onerror = () => {
-    $('#offline').hidden = false;
+    online = false;
+    showStatus();
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
   };
 }
@@ -99,13 +165,15 @@ function setToken(value) {
   saved.set('token', value);
   if (!value) dialog.close();
   render();
+  if (value) flush();
 }
 
 let toastTimer;
-function toast(message) {
+function toast(message, ok = false) {
+  toastEl.classList.toggle('ok', ok);
   toastEl.textContent = message;
   // Dentro de la ventana abierta, para que no quede tapado por ella.
-  (dialog.open ? dialog : document.body).append(toastEl);
+  ($('dialog[open]') ?? document.body).append(toastEl);
   toastEl.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4500);
@@ -201,13 +269,15 @@ function equiposView() {
     ${token ? `<button class="btn" type="button" data-do="team" data-team="${t}">Editar equipo</button>` : ''}</section>`).join('')}</div>`;
 }
 
-const winner = (t, name, extra = '') => `<div>${dot(t)}${name}${extra && `<small>${extra}</small>`}</div>`;
-const teamWinner = (r) => winner(r.team, teamName(r.team));
+// Los ganadores van como texto simple, porque se usan en tarjetas, ceremonia e imágenes.
+const rawName = (t) => state.teams[t].name;
+const winner = (t, name, ...extra) => ({ name, extra, dot: state.teams[t].color, bg: state.teams[t].color, fg: onColor(state.teams[t].color) });
+const teamWinner = (r) => winner(r.team, rawName(r.team));
 
 // Resultado en grande y, debajo, los equipos en el mismo orden.
 function matchResult(m, flip = false) {
   const [a, b] = flip ? [1, 0] : [0, 1];
-  return `<div>${m.score[a]}-${m.score[b]}<small>${teamName(m.teams[a])} vs ${teamName(m.teams[b])}<br>Partido ${m.id + 1}</small></div>`;
+  return { name: `${m.score[a]}-${m.score[b]}`, extra: [`${rawName(m.teams[a])} vs ${rawName(m.teams[b])}`, `Partido ${m.id + 1}`], bg: '#f3f6f1', fg: '#15211a' };
 }
 
 // Tarjetas de logros. `icon` es el nombre del logo en public/logros (ver scripts/logos.js).
@@ -216,7 +286,7 @@ const STATS = [
   { key: 'champion', icon: 'campeon', title: 'Campeón', who: teamWinner, unit: ['punto', 'puntos'],
     joke: (n, tie) => (tie ? 'El Chiqui Tapia determinó que se defina con una final en Santiago del Estero.' : 'Lástima que el Chiqui Tapia canceló el ascenso.') },
   { key: 'scorer', icon: 'bota-oro', title: 'Bota de oro', unit: ['gol', 'goles'],
-    who: (r) => winner(r.team, esc(playerName(state, r.team, r.player)), teamName(r.team)),
+    who: (r) => winner(r.team, playerName(state, r.team, r.player), rawName(r.team)),
     joke: (n, tie) => (tie ? 'Hay más de uno que no la pasa.' : n === 1 ? 'Con un gol le alcanza. Así viene el nivel.' : 'El que no la pasa nunca.') },
   { key: 'mostFor', icon: 'mas-goles', title: 'Más goles a favor', who: teamWinner, unit: ['gol', 'goles'],
     joke: (n, tie) => (tie ? 'Mucho ataque por todos lados. De marcar, ni hablemos.' : 'Fútbol Champagne.') },
@@ -225,7 +295,7 @@ const STATS = [
   { key: 'leastAgainst', icon: 'guante-oro', title: 'Guante de oro', who: teamWinner, unit: ['gol recibido', 'goles recibidos'],
     joke: (n, tie) => (tie ? 'Esto habla más mal de los delanteros que bien de los arqueros.' : n === 0 ? 'Cero goles. O son un muro o nadie les pateó al arco.' : 'Pusieron el autobús.') },
   { key: 'rivalry', icon: 'paternidad', title: 'Mayor paternidad', unit: ['partido de ventaja', 'partidos de ventaja'],
-    who: (p) => winner(p.team, teamName(p.team), `contra ${teamName(p.rival)}<br>${p.wins} G, ${p.draws} E, ${p.losses} P`),
+    who: (p) => winner(p.team, rawName(p.team), `contra ${rawName(p.rival)}`, `${p.wins} G, ${p.draws} E, ${p.losses} P`),
     joke: (n, tie) => (tie ? 'Hay más de un hijo reconocido en este torneo.' : n === 1 ? 'Por ahora es apenas un tío lejano.' : 'Hay que pasar cuota alimentaria.') },
   { key: 'draws', icon: 'sixseven', title: 'Rey del empate', who: teamWinner, unit: ['empate', 'empates'],
     joke: (n, tie) => (tie ? 'Empataron hasta en esto. No podía ser de otra manera.' : n === 1 ? 'Con un solo empate ya es rey. Monarquía barata.' : 'Cuidan el puntito.') },
@@ -236,31 +306,80 @@ const STATS = [
     who: (m) => matchResult(m, m.score[1] > m.score[0]), // el ganador primero
     joke: (n) => (n === 1 ? 'Por un gol. Paliza, lo que se dice paliza, no fue.' : n === 2 ? 'Por dos. Todavía se pueden saludar.' : 'La repetición de este partido va a estar disponible en Pornhub.') },
   { key: 'last', icon: 'ultimo', title: 'Q.E.P.D.', unit: ['punto', 'puntos'],
-    who: (r) => winner(r.team, teamName(r.team), 'Último puesto'),
+    who: (r) => winner(r.team, rawName(r.team), 'Último puesto'),
     joke: (n, tie) => (tie ? 'Ni para salir últimos se pusieron de acuerdo.' : n === 0 ? 'Cero puntos. Hay que esforzarse para lograr algo así.' : 'Vinieron por la birra. El fútbol era una excusa.') },
 ];
 
-function statCard({ key, icon, title, who, unit, joke }, { value, items }) {
-  const rest = items.length - 4;
-  const names = items.length
-    ? items.slice(0, 4).map(who).join('') + (rest > 0 ? `<small>y ${rest} más</small>` : '')
-    : '<div class="nobody">Nadie</div>';
-  return `<article class="card${key === 'champion' ? ' wide' : ''}"><h3>${title}</h3><img src="logros/web/${icon}.webp" alt="" width="72" height="72">
-    <div class="who">${names}</div>
-    ${items.length ? `<p class="num">${value} ${unit[value === 1 ? 0 : 1]}</p><p class="joke">${joke(value, items.length > 1)}</p>` : ''}</article>`;
+function medal({ key, icon, title, who, unit, joke }, { value, items }) {
+  return {
+    key, title, icon: `logros/web/${icon}.webp`,
+    rows: items.slice(0, 4).map(who),
+    more: Math.max(0, items.length - 4),
+    num: items.length ? `${value} ${unit[value === 1 ? 0 : 1]}` : '',
+    joke: items.length ? joke(value, items.length > 1) : '',
+  };
+}
+const medals = () => {
+  const all = stats(state);
+  return STATS.map((s) => medal(s, all[s.key]));
+};
+
+function statCard({ key, icon, title, rows, more, num, joke }) {
+  const names = rows.map((r) => `<div>${r.dot ? `<i class="dot" style="--c:${r.dot}"></i>` : ''}${esc(r.name)}${r.extra.length ? `<small>${r.extra.map(esc).join('<br>')}</small>` : ''}</div>`).join('')
+    + (more ? `<small>y ${more} más</small>` : '');
+  return `<article class="card${key === 'champion' ? ' wide' : ''}"><h3>${title}</h3><img src="${icon}" alt="" width="72" height="72">
+    <div class="who">${names || `<div class="nobody">${['champion', 'last'].includes(key) && currentMatch() ? 'Se define al final' : 'Nadie'}</div>`}</div>
+    ${rows.length ? `<p class="num">${num}</p><p class="joke">${joke}</p>
+    <button class="btn share" type="button" data-do="share-medal" data-key="${key}" aria-label="Compartir imagen: ${title}">Compartir</button>` : ''}</article>`;
 }
 
 function estadisticasView() {
-  const all = stats(state);
-  const left = all.total - all.played;
-  // Las medallas son sorpresa hasta que se finaliza el último partido.
+  const { total, played } = stats(state);
+  const left = total - played;
+  // Durante el torneo quedan bloqueadas, para no arruinar la sorpresa sin querer.
   if (left > 0) {
-    return `<section><h2>Estadísticas</h2><p class="empty">Las medallas se entregan al terminar el torneo. ${left === 1 ? 'Falta 1 partido' : `Faltan ${left} partidos`} de ${all.total}.</p></section>`;
+    const missing = `${left === 1 ? 'Falta 1 partido' : `Faltan ${left} partidos`} de ${total}.`;
+    if (!unlocked) {
+      return `<section class="gala"><h2>Logros bloqueados</h2>
+        <p>${missing} Podés esperar a la ceremonia o espiar cómo vienen.</p>
+        <button class="btn main" type="button" data-do="unlock">Desbloquear logros</button></section>`;
+    }
+    return `<section><h2>Estadísticas</h2>
+      <p class="note" style="margin-bottom:12px">Resultados parciales. ${missing}</p>
+      <div class="cards">${medals().map(statCard).join('')}</div></section>`;
+  }
+  if (!saved.get('ceremonia')) {
+    return `<section class="gala"><h2>Llegó la hora de las medallas</h2>
+      <p>Se revelan de a una, a tu ritmo, y el campeón queda para el final. Juntá a todos frente a la pantalla.</p>
+      <button class="btn main" type="button" data-do="ceremony">Empezar la ceremonia</button>
+      <button class="btn" type="button" data-do="skip-ceremony">Ver todas sin ceremonia</button></section>`;
   }
   return `<section><h2>Estadísticas</h2>
-    <p class="note" style="margin-bottom:12px">Torneo terminado. Estos números ya no se discuten.</p>
-    <div class="cards">${STATS.map((s) => statCard(s, all[s.key])).join('')}</div></section>`;
+    <p class="note">Torneo terminado. Estos números ya no se discuten.</p>
+    <div class="controls gala-bar"><button class="btn main" type="button" data-do="share-summary">Compartir resumen</button>
+      <button class="btn" type="button" data-do="ceremony">Repetir la ceremonia</button></div>
+    <div class="cards">${medals().map(statCard).join('')}</div></section>`;
 }
+
+// Primero las de color, después la vergüenza y al final el campeón.
+const CEREMONY = ['mostGoals', 'biggestWin', 'draws', 'rivalry', 'mostAgainst', 'leastAgainst', 'mostFor', 'scorer', 'last', 'champion'];
+
+async function shareImage(el, name, draw) {
+  if (el.disabled) return;
+  el.disabled = true;
+  try {
+    if (await share(await draw(), name) === 'downloaded') toast('La imagen se guardó en Descargas.', true);
+  } catch {
+    toast('No se pudo crear la imagen. Probá de nuevo.');
+  } finally {
+    el.disabled = false;
+  }
+}
+const shareMedal = (el, m) => shareImage(el, `medalla-${m.title}`, () => medalImage(m));
+const shareSummary = (el) => shareImage(el, 'resumen-del-torneo', () => summaryImage({
+  medals: medals(),
+  table: standings(state).map((r) => ({ ...r, name: rawName(r.team), color: state.teams[r.team].color })),
+}));
 
 const views = { tabla: tablaView, partidos: partidosView, goles: golesView, equipos: equiposView, estadisticas: estadisticasView };
 let lastHtml = '';
@@ -288,6 +407,7 @@ function render() {
   $('#editor').setAttribute('aria-label', token ? 'Salir del modo editor' : 'Entrar al modo editor');
   $('#editor').classList.toggle('on', Boolean(token));
   if (openMatch !== null && dialog.open) matchDialog(openMatch);
+  showStatus();
   keepAwake();
 }
 
@@ -333,7 +453,7 @@ setInterval(() => {
 
 let lock = null;
 async function keepAwake() {
-  const want = Boolean(state?.timer && state.timer.startedAt !== null && timeLeft(state.timer, now()) > 0);
+  const want = $('#ceremony').open || Boolean(state?.timer && state.timer.startedAt !== null && timeLeft(state.timer, now()) > 0);
   if (!want) { lock?.release(); lock = null; return; }
   if (!navigator.wakeLock || document.hidden || (lock && !lock.released)) return;
   try { lock = await navigator.wakeLock.request('screen'); } catch { /* batería baja o no permitido */ }
@@ -418,7 +538,7 @@ function matchDialog(id) {
   const html = `<div class="stack"><h2>Partido ${id + 1}</h2>
     <div class="board"><div class="sides">${m.teams.map((t, i) => `<div class="side" ${colors(t)}><b>${teamName(t)}</b><output>${s[i]}</output>
       ${token ? `<button class="goal" type="button" data-do="goal" data-match="${id}" data-team="${t}">+ Gol</button>` : ''}</div>`).join('')}</div></div>
-    ${goals.length ? `<ul class="list">${goals.map((g) => `<li>${dot(g.team)}<span class="grow">${who(g)}</span>
+    ${goals.length ? `<ul class="list">${goals.map((g) => `<li>${dot(g.team)}<span class="grow">${who(g)}${g.pending ? '<small>Sin enviar</small>' : ''}</span>
       ${token ? `<button class="btn danger" type="button" data-do="undo" data-match="${id}" data-goal="${g.id}" aria-label="Quitar gol: ${who(g)}">Quitar</button>` : ''}</li>`).join('')}</ul>` : '<p class="empty">Sin goles.</p>'}
     ${token ? (done ? `<button class="btn" type="button" data-do="reopen" data-match="${id}">Volver a abrir el partido</button>`
       : `<button class="btn main" type="button" data-do="finish" data-match="${id}">Finalizar partido</button>`) : ''}
@@ -428,14 +548,20 @@ function matchDialog(id) {
 
 /* ---------- Acciones ---------- */
 
+// randomUUID no existe si se entra por http desde otro equipo de la red.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+let ignoreUntil = 0; // evita que un doble toque en un jugador apriete lo que queda debajo
+
 const clicks = {
   close: () => dialog.close(),
   sound() { sound = !soundOn(); saved.set('sound', sound ? '1' : '0'); render(); if (sound) navigator.vibrate?.(80); },
   goal: (d) => goalDialog(Number(d.match), Number(d.team)),
-  async score(d) {
-    if (await act({ type: 'addGoal', match: Number(d.match), team: Number(d.team), player: Number(d.player) })) dialog.close();
+  score(d) {
+    dialog.close();
+    ignoreUntil = performance.now() + 400;
+    enqueue({ type: 'addGoal', match: Number(d.match), team: Number(d.team), player: Number(d.player), id: newId() });
   },
-  undo: (d) => act({ type: 'removeGoal', match: Number(d.match), goal: d.goal }),
+  undo: (d) => enqueue({ type: 'removeGoal', match: Number(d.match), goal: d.goal }),
   match: (d) => matchDialog(Number(d.match)),
   start: (d) => act({ type: 'timerStart', match: Number(d.match) }),
   pause: () => act({ type: 'timerPause' }),
@@ -450,6 +576,26 @@ const clicks = {
   reopen: (d) => act({ type: 'reopen', match: Number(d.match) }),
   team: (d) => teamDialog(Number(d.team)),
   config: configDialog,
+  ceremony() {
+    const all = medals();
+    openCeremony({
+      medals: CEREMONY.map((key) => all.find((m) => m.key === key)).filter((m) => m.rows.length),
+      audio: () => (soundOn() && audio?.state === 'running' ? audio : null),
+      shareMedal,
+      shareSummary,
+      onFinish() { saved.set('ceremonia', '1'); render(); },
+      onClose() { document.body.append(toastEl); keepAwake(); },
+    });
+    keepAwake();
+  },
+  unlock() {
+    if (!confirm('¿Estás seguro? Vas a ver los logros antes de que termine el torneo y se pierde la sorpresa.')) return;
+    unlocked = true;
+    render();
+  },
+  'skip-ceremony'() { saved.set('ceremonia', '1'); render(); },
+  'share-medal': (d, el) => shareMedal(el, medals().find((m) => m.key === d.key)),
+  'share-summary': (_, el) => shareSummary(el),
   async wipe() {
     if (confirm('¿Borrar todos los goles y resultados? No se puede deshacer. Los equipos se mantienen.') && await act({ type: 'resetResults' })) dialog.close();
   },
@@ -457,7 +603,7 @@ const clicks = {
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-do]');
-  if (el) clicks[el.dataset.do](el.dataset);
+  if (el && performance.now() > ignoreUntil) clicks[el.dataset.do]?.(el.dataset, el);
 });
 
 $('nav').addEventListener('click', (e) => {

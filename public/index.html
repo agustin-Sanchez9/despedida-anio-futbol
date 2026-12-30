@@ -29,7 +29,7 @@
     </button>
     <button id="editor" type="button">Editar</button>
   </header>
-  <p id="offline" role="status" hidden>Sin conexión. Reconectando…</p>
+  <p id="offline" role="status" hidden></p>
   <main id="main"><p class="empty">Cargando el torneo…</p></main>
   <nav aria-label="Secciones">
     <button type="button" data-tab="tabla">Tabla</button>
@@ -39,6 +39,7 @@
     <button type="button" data-tab="estadisticas">Estadísticas</button>
   </nav>
   <dialog id="dialog"></dialog>
+  <dialog id="ceremony" aria-label="Ceremonia de medallas"></dialog>
   <div id="toast" role="alert" hidden></div>
   <script type="module" src="app.js"></script>
 </body>

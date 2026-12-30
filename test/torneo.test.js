@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, initialState } from '../lib/actions.js';
 import { plan, schedule, scorers, standings, stats, timeLeft } from '../public/logic.js';
+import { overlay } from '../public/pendientes.js';
 
 const run = (s, ...actions) => actions.reduce((acc, a) => apply(acc, a, a.now ?? 0), s);
 const play = (s, match, ga, gb) => {
@@ -146,4 +147,21 @@ test('último puesto y rey del empate al terminar', () => {
   const r = stats(s);
   assert.deepEqual([r.last.value, r.last.items.map((x) => x.team)], [0, [3]]);
   assert.deepEqual([r.draws.value, r.draws.items.map((x) => x.team).sort()], [2, [0, 1, 2]]);
+});
+
+test('un gol reenviado con el mismo id no se carga dos veces', () => {
+  const goal = { type: 'addGoal', match: 0, team: 0, player: 2, id: 'a'.repeat(32) };
+  assert.equal(run(initialState(), goal, goal).matches[0].goals.length, 1);
+  assert.throws(() => run(initialState(), { ...goal, id: '"><b>' }), /inválido/);
+});
+
+test('los goles pendientes se ven sin tocar el estado del servidor', () => {
+  const goal = { type: 'addGoal', match: 0, team: 0, player: 2, id: 'b'.repeat(32) };
+  const undo = { type: 'removeGoal', match: 0, goal: goal.id };
+  const s = initialState();
+  assert.deepEqual(scorers(overlay(s, [goal])), [{ team: 0, player: 2, goals: 1 }]);
+  assert.deepEqual(s.matches, {});
+  assert.equal(overlay(run(s, goal), [goal]).matches[0].goals.length, 1); // llegó, pero sin confirmación
+  assert.equal(overlay(s, [goal, undo]).matches[0].goals.length, 0);
+  assert.equal(run(s, goal, undo).matches[0].goals.length, 0);
 });
