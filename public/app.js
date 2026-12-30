@@ -240,11 +240,11 @@ const STATS = [
     joke: (n, tie) => (tie ? 'Ni para salir últimos se pusieron de acuerdo.' : n === 0 ? 'Cero puntos. Hay que esforzarse para lograr algo así.' : 'Vinieron por la birra. El fútbol era una excusa.') },
 ];
 
-function statCard({ key, icon, title, who, unit, joke }, { value, items }, over) {
+function statCard({ key, icon, title, who, unit, joke }, { value, items }) {
   const rest = items.length - 4;
   const names = items.length
     ? items.slice(0, 4).map(who).join('') + (rest > 0 ? `<small>y ${rest} más</small>` : '')
-    : `<div class="nobody">${over ? 'Nadie' : 'Por definirse'}</div>`;
+    : '<div class="nobody">Nadie</div>';
   return `<article class="card${key === 'champion' ? ' wide' : ''}"><h3>${title}</h3><img src="logros/web/${icon}.webp" alt="" width="72" height="72">
     <div class="who">${names}</div>
     ${items.length ? `<p class="num">${value} ${unit[value === 1 ? 0 : 1]}</p><p class="joke">${joke(value, items.length > 1)}</p>` : ''}</article>`;
@@ -252,10 +252,14 @@ function statCard({ key, icon, title, who, unit, joke }, { value, items }, over)
 
 function estadisticasView() {
   const all = stats(state);
-  const over = all.total > 0 && all.played === all.total;
+  const left = all.total - all.played;
+  // Las medallas son sorpresa hasta que se finaliza el último partido.
+  if (left > 0) {
+    return `<section><h2>Estadísticas</h2><p class="empty">Las medallas se entregan al terminar el torneo. ${left === 1 ? 'Falta 1 partido' : `Faltan ${left} partidos`} de ${all.total}.</p></section>`;
+  }
   return `<section><h2>Estadísticas</h2>
-    <p class="note" style="margin-bottom:12px">${over ? 'Torneo terminado. Estos números ya no se discuten.' : `Van ${all.played} de ${all.total} partidos. Todavía hay tiempo de pasar vergüenza.`}</p>
-    <div class="cards">${STATS.map((s) => statCard(s, all[s.key], over)).join('')}</div></section>`;
+    <p class="note" style="margin-bottom:12px">Torneo terminado. Estos números ya no se discuten.</p>
+    <div class="cards">${STATS.map((s) => statCard(s, all[s.key])).join('')}</div></section>`;
 }
 
 const views = { tabla: tablaView, partidos: partidosView, goles: golesView, equipos: equiposView, estadisticas: estadisticasView };
